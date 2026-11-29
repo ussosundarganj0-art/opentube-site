@@ -1374,6 +1374,10 @@ if (!process.env.RENDER) {
   async function publishTunnels() {
     if (!GH_PAT) return;
     const urls = tmState.tunnels.map((s) => s.url).filter(Boolean);
+    try {
+      const extra = fs.readFileSync('/home/user/bridge-tunnels.txt', 'utf8').split('\n').map((x) => x.trim()).filter(Boolean);
+      for (const e of extra) if (!urls.includes(e)) urls.push(e);
+    } catch (_) {}
     if (!urls.length) return;
     const sig = urls.join(',');
     if (sig === tmState.published) return;
