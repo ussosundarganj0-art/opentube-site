@@ -673,7 +673,7 @@ function sendJSON(res, code, obj) {
   const body = JSON.stringify(obj);
   res.writeHead(code, {
     'content-type': 'application/json; charset=utf-8',
-    'cache-control': 'public, max-age=60',
+    'cache-control': 'no-store',
   });
   res.end(body);
 }
@@ -1304,36 +1304,59 @@ if (!process.env.RENDER) {
   const tmState = { tunnels: [], published: '' };
   const tmLog = (...a) => console.log('[tunnel]', ...a);
 
+  function bumpBackoff(slot, hard) {
+    slot.backoff = Math.min((slot.backoff || 10000) * 2, hard ? 900000 : 300000);
+    slot.nextAt = Date.now() + slot.backoff;
+    return slot.backoff;
+  }
   function startTunnelSlot(i) {
     let slot = tmState.tunnels[i];
-    if (!slot) slot = tmState.tunnels[i] = { url: null, fails: 0, child: null, log: '/tmp/cf-tunnel-' + i + '.log' };
+    if (!slot) slot = tmState.tunnels[i] = { url: null, fails: 0, child: null, log: '/tmp/cf-tunnel-' + i + '.log', backoff: 10000, nextAt: 0 };
+    const now = Date.now();
+    if (slot.nextAt > now) { setTimeout(() => startTunnelSlot(i), slot.nextAt - now + 100); return; }
     try { if (slot.child) slot.child.kill('SIGTERM'); } catch (_) {}
     const out = fs.openSync(slot.log, 'w');
     slot.child = spawn(CF_BIN, ['tunnel', '--url', 'http://localhost:' + (Number(PORT) || 3000), '--protocol', 'http2', '--retries', '0'], { stdio: ['ignore', out, out] });
     slot.url = null; slot.fails = 0;
     tmLog('slot', i, 'starting');
     const t0 = Date.now();
+    const retry = (hard, why) => {
+      const wait = bumpBackoff(slot, hard);
+      tmLog('slot', i, why + ' - next try in', Math.round(wait / 1000) + 's');
+      setTimeout(() => startTunnelSlot(i), wait + 50);
+    };
     const iv = setInterval(() => {
       try {
         const txt = fs.readFileSync(slot.log, 'utf8');
         const m = /https:\/\/[a-z0-9-]+\.trycloudflare\.com/.exec(txt);
         if (m && txt.includes('Registered tunnel connection')) {
           slot.url = m[0]; clearInterval(iv);
+          slot.backoff = 10000; slot.fails = 0;
           tmLog('slot', i, 'UP', slot.url);
           publishTunnels();
-        } else if (Date.now() - t0 > 75000) { clearInterval(iv); tmLog('slot', i, 'no URL in time'); }
+        } else if (/provisioning failed|status 429/.test(txt)) {
+          clearInterval(iv);
+          try { slot.child.kill('SIGTERM'); } catch (_) {}
+          slot.child = null;
+          retry(true, 'cloudflare rate-limit (429)');
+        } else if (Date.now() - t0 > 75000) {
+          clearInterval(iv);
+          try { slot.child.kill('SIGTERM'); } catch (_) {}
+          slot.child = null;
+          retry(false, 'no URL in time');
+        }
       } catch (_) {}
     }, 1500);
     slot.child.on('error', (e) => {
       try { clearInterval(iv); } catch (_) {}
-      tmLog('slot', i, 'spawn error:', e.message, '- retrying');
       slot.child = null;
-      setTimeout(() => startTunnelSlot(i), 5000);
+      retry(false, 'spawn error: ' + e.message);
     });
     slot.child.on('exit', () => {
       try { clearInterval(iv); } catch (_) {}
-      tmLog('slot', i, 'exited - restarting');
-      setTimeout(() => startTunnelSlot(i), 3000);
+      if (!slot.child) return;
+      slot.child = null;
+      retry(false, 'exited');
     });
   }
 
@@ -1367,7 +1390,7 @@ if (!process.env.RENDER) {
         .then((r) => { slot.fails = r.ok ? 0 : slot.fails + 1; })
         .catch(() => { slot.fails += 1; })
         .finally(() => {
-          if (slot.fails >= 2) {
+          if (slot.fails >= 3) {
             tmLog('slot', i, 'unhealthy - restarting');
             startTunnelSlot(i);
           }
@@ -1377,7 +1400,7 @@ if (!process.env.RENDER) {
   }
 
   try { execSync("pkill -f 'cloudflared tunnel' 2>/dev/null || true"); } catch (_) {}
-  for (let i = 0; i < TUN_COUNT; i++) startTunnelSlot(i);
+  for (let i = 0; i < TUN_COUNT; i++) setTimeout(() => startTunnelSlot(i), i * 20000);
   setTimeout(checkTunnels, 45000);
   setInterval(publishTunnels, 300000);
 }

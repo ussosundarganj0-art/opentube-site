@@ -706,7 +706,15 @@ async function renderSearch(q, source, filter, sort) {
 
 /* ---------- watch page (source-aware) ---------- */
 async function fetchMeta(source, id) {
-  if (source === 'yt') return api('/api/yt/streams/' + encodeURIComponent(id));
+  if (source === 'yt') {
+    let m = await api('/api/yt/streams/' + encodeURIComponent(id));
+    for (let k = 0; k < 2 && (!m || m.unavailable || !(m.qualities || []).length); k++) {
+      showToast(_('loadPreparing') + '…');
+      await new Promise((r) => setTimeout(r, 8000));
+      try { m = await api('/api/yt/streams/' + encodeURIComponent(id)); } catch (_) {}
+    }
+    return m;
+  }
   if (source === 'dm') return api('/api/dm/meta/' + encodeURIComponent(id));
   return api('/api/meta/' + encodeURIComponent(id));
 }
