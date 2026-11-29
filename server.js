@@ -370,7 +370,7 @@ if (process.env.KEEP_AWAKE !== '0') {
 // --- Turbo mode: clean-IP extraction via the sandbox tunnel (tunnel.json "phonebook" in the repo) ---
 const TUNNEL_BOOK_BASE = 'https://raw.githubusercontent.com/ussosundarganj0-art/opentube-site/main/tunnel.json';
 let tunnelCache = { at: 0, url: null };
-const TUNNEL_OK_HOST = (h) => h.endsWith('.trycloudflare.com') || h.endsWith('.lhr.life') || h.endsWith('.localhost.run');
+const TUNNEL_OK_HOST = (h) => h.endsWith('.trycloudflare.com') || h.endsWith('.lhr.life') || h.endsWith('.localhost.run') || h.endsWith('.serveousercontent.com') || h.endsWith('.serveo.net');
 async function getTunnelUrls(force) {
   if (!force && tunnelCache.urls && Date.now() - tunnelCache.at < 30000) return tunnelCache.urls;
   try {
@@ -950,7 +950,10 @@ function proxyAllowed(u) {
       /(^|\.)ggpht\.com$/.test(h) ||
       /(^|\.)archive\.org$/.test(h) ||
       /\.trycloudflare\.com$/.test(h) ||
-      /\.lhr\.life$/.test(h);
+      /\.lhr\.life$/.test(h) ||
+      /\.localhost\.run$/.test(h) ||
+      /\.serveousercontent\.com$/.test(h) ||
+      /\.serveo\.net$/.test(h);
   } catch (_) { return false; }
 }
 function ttmlToVtt(xml) {
