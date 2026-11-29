@@ -370,24 +370,29 @@ if (process.env.KEEP_AWAKE !== '0') {
 // --- Turbo mode: clean-IP extraction via the sandbox tunnel (tunnel.json "phonebook" in the repo) ---
 const TUNNEL_BOOK_BASE = 'https://raw.githubusercontent.com/ussosundarganj0-art/opentube-site/main/tunnel.json';
 let tunnelCache = { at: 0, url: null };
-async function getTunnelUrl() {
-  if (tunnelCache.url && Date.now() - tunnelCache.at < 30000) return tunnelCache.url;
+const TUNNEL_OK_HOST = (h) => h.endsWith('.trycloudflare.com') || h.endsWith('.lhr.life') || h.endsWith('.localhost.run');
+async function getTunnelUrls(force) {
+  if (!force && tunnelCache.urls && Date.now() - tunnelCache.at < 30000) return tunnelCache.urls;
   try {
-    const r = await fetch(TUNNEL_BOOK_BASE + '?ts=' + Date.now(), { signal: AbortSignal.timeout(8000), cache: 'no-store' });
+    const r = await fetch(TUNNEL_BOOK_BASE + '?cb=' + Date.now(), { signal: AbortSignal.timeout(8000), cache: 'no-store', headers: { 'Cache-Control': 'no-cache', Pragma: 'no-cache' } });
     const j = await r.json();
-    let u = null;
     const list = Array.isArray(j.urls) && j.urls.length ? j.urls : [j.url];
+    const urls = [];
     for (const cand of list) {
       try {
         const host = new URL(String(cand || '')).host;
-        if (host.endsWith('.trycloudflare.com') || host.endsWith('.lhr.life')) { u = String(cand).replace(/\/$/, ''); break; }
+        if (TUNNEL_OK_HOST(host)) { const u2 = String(cand).replace(/\/$/, ''); if (!urls.includes(u2)) urls.push(u2); }
       } catch (_) {}
     }
-    tunnelCache = { at: Date.now(), url: u };
-    return u;
+    tunnelCache = { at: Date.now(), urls };
+    return urls;
   } catch (_) {
-    return tunnelCache.url; // stale is better than nothing; caller validates
+    return (tunnelCache && tunnelCache.urls) || [];
   }
+}
+async function getTunnelUrl(force) {
+  const urls = await getTunnelUrls(force);
+  return urls[0] || null;
 }
 
 const dlpFail = new Map();
@@ -567,27 +572,30 @@ function streamGrowing(file, res, isDone) {
 }
 
 async function pipeFromTunnel(req, res, tunnelPath) {
-  const t = await getTunnelUrl();
-  if (!t) { res.writeHead(502); return res.end('tunnel down'); }
-  try {
-    const headers = {};
-    if (req.headers.range) headers.range = req.headers.range;
-    const ac = new AbortController();
-    const tm = setTimeout(() => ac.abort(), 20000);
-    const r = await fetch(t + tunnelPath, { headers, signal: ac.signal });
-    clearTimeout(tm);
-    const out = {
-      'content-type': r.headers.get('content-type') || 'video/mp4',
-      'accept-ranges': r.headers.get('accept-ranges') || 'bytes',
-      'cache-control': 'public, max-age=86400',
-      'access-control-allow-origin': '*',
-    };
-    for (const hh of ['content-length', 'content-range']) { const v = r.headers.get(hh); if (v) out[hh] = v; }
-    res.writeHead(r.status, out);
-    if (r.body) { Readable.fromWeb(r.body).pipe(res); } else { res.end(); }
-  } catch (e) {
-    if (!res.headersSent) { res.writeHead(502); res.end('pipe failed'); } else { try { res.end(); } catch (_) {} }
+  let urls = await getTunnelUrls(false);
+  if (!urls.length) urls = await getTunnelUrls(true);
+  for (const t of urls) {
+    try {
+      const headers = {};
+      if (req.headers.range) headers.range = req.headers.range;
+      const ac = new AbortController();
+      const tm = setTimeout(() => ac.abort(), 20000);
+      const r = await fetch(t + tunnelPath, { headers, signal: ac.signal });
+      clearTimeout(tm);
+      const out = {
+        'content-type': r.headers.get('content-type') || 'video/mp4',
+        'accept-ranges': r.headers.get('accept-ranges') || 'bytes',
+        'cache-control': 'public, max-age=86400',
+        'access-control-allow-origin': '*',
+      };
+      for (const hh of ['content-length', 'content-range']) { const v = r.headers.get(hh); if (v) out[hh] = v; }
+      res.writeHead(r.status, out);
+      if (r.body) { Readable.fromWeb(r.body).pipe(res); } else { res.end(); }
+      return;
+    } catch (e) { /* next url */ }
   }
+  if (!res.headersSent) { res.writeHead(502); return res.end('pipe failed'); }
+  try { res.end(); } catch (_) {}
 }
 
 async function ytHybrid(req, res, params) {
@@ -807,9 +815,9 @@ async function apiYtStreams(id, res) {
   }
   // 1.5) Turbo fallback: the sandbox tunnel extracts with a clean IP and proxies the bytes
   try {
-    const t = await getTunnelUrl();
-    if (t) {
-      const r = await fetch(t + '/api/yt/streams/' + encodeURIComponent(id), { signal: AbortSignal.timeout(35000) }).then((x) => x.json());
+    for (const t of await getTunnelUrls(true)) {
+      let r = null;
+      try { r = await fetch(t + '/api/yt/streams/' + encodeURIComponent(id), { signal: AbortSignal.timeout(35000) }).then((x) => x.json()); } catch (_) { continue; }
       if (r && !r.unavailable && ((r.qualities || []).length || (r.streams || []).length)) {
         const rel = (u) => {
           if (u.startsWith('/api/yt/hybrid')) return u + (u.includes('?') ? '&' : '?') + 'via=1';
