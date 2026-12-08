@@ -814,10 +814,11 @@ async function apiYtStreams(id, res) {
     }
   }
   // 1.5) Turbo fallback: the sandbox tunnel extracts with a clean IP and proxies the bytes
+  const turboDiag = [];
   try {
     for (const t of await getTunnelUrls(true)) {
       let r = null;
-      try { r = await fetch(t + '/api/yt/streams/' + encodeURIComponent(id), { signal: AbortSignal.timeout(35000) }).then((x) => x.json()); } catch (_) { continue; }
+      try { r = await fetch(t + '/api/yt/streams/' + encodeURIComponent(id), { signal: AbortSignal.timeout(35000) }).then((x) => x.json()); turboDiag.push(t.slice(8, 40) + ':ok' + ((r && r.qualities || []).length)); } catch (e) { turboDiag.push(t.slice(8, 40) + ':' + String(e.message || e).slice(0, 30)); continue; }
       if (r && !r.unavailable && ((r.qualities || []).length || (r.streams || []).length)) {
         const rel = (u) => {
           if (u.startsWith('/api/yt/hybrid')) return u + (u.includes('?') ? '&' : '?') + 'via=1';
@@ -853,6 +854,7 @@ async function apiYtStreams(id, res) {
       source: 'yt', kind: 'video', id,
       unavailable: true, reason: String(e.message || 'extract failed'),
       ...hint,
+      tunnelTried: turboDiag,
       qualities: [], subtitles: [], reviews: [], related: [],
     });
   }
