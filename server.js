@@ -373,22 +373,27 @@ let tunnelCache = { at: 0, url: null };
 const TUNNEL_OK_HOST = (h) => h.endsWith('.trycloudflare.com') || h.endsWith('.lhr.life') || h.endsWith('.localhost.run') || h.endsWith('.serveousercontent.com') || h.endsWith('.serveo.net');
 async function getTunnelUrls(force) {
   if (!force && tunnelCache.urls && Date.now() - tunnelCache.at < 30000) return tunnelCache.urls;
-  try {
-    const r = await fetch(TUNNEL_BOOK_BASE + '?cb=' + Date.now(), { signal: AbortSignal.timeout(8000), cache: 'no-store', headers: { 'Cache-Control': 'no-cache', Pragma: 'no-cache' } });
-    const j = await r.json();
-    const list = Array.isArray(j.urls) && j.urls.length ? j.urls : [j.url];
-    const urls = [];
-    for (const cand of list) {
-      try {
-        const host = new URL(String(cand || '')).host;
-        if (TUNNEL_OK_HOST(host)) { const u2 = String(cand).replace(/\/$/, ''); if (!urls.includes(u2)) urls.push(u2); }
-      } catch (_) {}
-    }
-    tunnelCache = { at: Date.now(), urls };
-    return urls;
-  } catch (_) {
-    return (tunnelCache && tunnelCache.urls) || [];
+  const sources = [
+    TUNNEL_BOOK_BASE + '?cb=' + Date.now(),
+    'https://cdn.jsdelivr.net/gh/ussosundarganj0-art/opentube-site@main/tunnel.json',
+    'https://raw.gitmirror.com/ussosundarganj0-art/opentube-site/main/tunnel.json',
+  ];
+  for (const src of sources) {
+    try {
+      const r = await fetch(src, { signal: AbortSignal.timeout(8000), cache: 'no-store' });
+      const j = await r.json();
+      const list = Array.isArray(j.urls) && j.urls.length ? j.urls : [j.url];
+      const urls = [];
+      for (const cand of list) {
+        try {
+          const host = new URL(String(cand || '')).host;
+          if (TUNNEL_OK_HOST(host)) { const u2 = String(cand).replace(/\/$/, ''); if (!urls.includes(u2)) urls.push(u2); }
+        } catch (_) {}
+      }
+      if (urls.length) { tunnelCache = { at: Date.now(), urls }; return urls; }
+    } catch (_) {}
   }
+  return (tunnelCache && tunnelCache.urls) || [];
 }
 async function getTunnelUrl(force) {
   const urls = await getTunnelUrls(force);
@@ -818,7 +823,7 @@ async function apiYtStreams(id, res) {
   try {
     for (const t of await getTunnelUrls(true)) {
       let r = null;
-      try { r = await fetch(t + '/api/yt/streams/' + encodeURIComponent(id), { signal: AbortSignal.timeout(35000) }).then((x) => x.json()); turboDiag.push(t.slice(8, 40) + ':ok' + ((r && r.qualities || []).length)); } catch (e) { turboDiag.push(t.slice(8, 40) + ':' + String(e.message || e).slice(0, 30)); continue; }
+      try { r = await fetch(t + '/api/yt/streams/' + encodeURIComponent(id), { signal: AbortSignal.timeout(15000) }).then((x) => x.json()); turboDiag.push(t.slice(8, 40) + ':ok' + ((r && r.qualities || []).length)); } catch (e) { turboDiag.push(t.slice(8, 40) + ':' + String(e.message || e).slice(0, 30)); continue; }
       if (r && !r.unavailable && ((r.qualities || []).length || (r.streams || []).length)) {
         const rel = (u) => {
           if (u.startsWith('/api/yt/hybrid')) return u + (u.includes('?') ? '&' : '?') + 'via=1';
