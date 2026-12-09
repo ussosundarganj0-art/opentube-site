@@ -404,7 +404,7 @@ const dlpFail = new Map();
 function dlpJson(id) {
   const key = 'dlp|' + id;
   const f = dlpFail.get(key);
-  if (f && Date.now() - f < 600000) return Promise.reject(new Error('extract recently failed'));
+  if (f && Date.now() - f < 45000) return Promise.reject(new Error('extract recently failed'));
   const c = cacheGet(key);
   if (c) return Promise.resolve(c);
   return new Promise((resolve, reject) => {
