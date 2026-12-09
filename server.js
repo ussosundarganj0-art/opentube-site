@@ -813,10 +813,10 @@ async function apiYtStreams(id, res, fast) {
   // (serveo truncates ~5s, turbo aborts 15s). Slow upstreams must not hang the reply.
   setTimeout(() => {
     sendJSON(res, 200, { source: 'yt', kind: 'video', id, unavailable: true, reason: 'slow extraction', qualities: [], subtitles: [], reviews: [], related: [] });
-  }, fast ? 6000 : 10000);
+  }, fast ? 6000 : 15000);
   // 1) yt-dlp primary: direct streams + full quality ladder (360p–1080p hybrid)
   let dlp = null;
-  try { dlp = await withBudget(dlpJson(id), fast ? 5000 : 20000); } catch (_) {}
+  try { dlp = await withBudget(dlpJson(id), fast ? 5000 : 6000); } catch (_) {}
   if (dlp) {
     const payload = normDlpStreams(dlp, id);
     if (payload) {
@@ -836,7 +836,7 @@ async function apiYtStreams(id, res, fast) {
     try {
       for (const t of await getTunnelUrls(true)) {
         let r = null;
-        try { r = await fetch(t + '/api/yt/streams/' + encodeURIComponent(id) + '?fast=1', { signal: AbortSignal.timeout(15000) }).then((x) => x.json()); turboDiag.push(t.slice(8, 40) + ':ok' + ((r && r.qualities || []).length)); } catch (e) { turboDiag.push(t.slice(8, 40) + ':' + String(e.message || e).slice(0, 30)); continue; }
+        try { r = await fetch(t + '/api/yt/streams/' + encodeURIComponent(id) + '?fast=1', { signal: AbortSignal.timeout(8000) }).then((x) => x.json()); turboDiag.push(t.slice(8, 40) + ':ok' + ((r && r.qualities || []).length)); } catch (e) { turboDiag.push(t.slice(8, 40) + ':' + String(e.message || e).slice(0, 30)); continue; }
       if (r && !r.unavailable && ((r.qualities || []).length || (r.streams || []).length)) {
         const rel = (u) => {
           if (u.startsWith('/api/yt/hybrid')) return u + (u.includes('?') ? '&' : '?') + 'via=1';
