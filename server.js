@@ -811,8 +811,9 @@ function withBudget(p, ms) {
 async function apiYtStreams(id, res, fast) {
   // Hard deadline: the chain must ALWAYS answer within the transports' patience
   // (serveo truncates ~5s, turbo aborts 15s). Slow upstreams must not hang the reply.
+  const deadlineDiag = [];
   setTimeout(() => {
-    sendJSON(res, 200, { source: 'yt', kind: 'video', id, unavailable: true, reason: 'slow extraction', qualities: [], subtitles: [], reviews: [], related: [] });
+    sendJSON(res, 200, { source: 'yt', kind: 'video', id, unavailable: true, reason: 'slow extraction', tunnelTried: deadlineDiag, qualities: [], subtitles: [], reviews: [], related: [] });
   }, fast ? 6000 : 15000);
   // 1) yt-dlp primary: direct streams + full quality ladder (360p–1080p hybrid)
   let dlp = null;
@@ -831,7 +832,7 @@ async function apiYtStreams(id, res, fast) {
     }
   }
   // 1.5) Turbo fallback: the sandbox tunnel extracts with a clean IP and proxies the bytes
-  const turboDiag = [];
+  const turboDiag = deadlineDiag;
   if (!fast) {
     try {
       for (const t of await getTunnelUrls(true)) {
@@ -856,7 +857,7 @@ async function apiYtStreams(id, res, fast) {
   }
   // 2) Piped fallback (proxied muxed streams)
   try {
-    const d = await withBudget(pipedGet(`/streams/${encodeURIComponent(id)}`), fast ? 3000 : 15000);
+    const d = await withBudget(pipedGet(`/streams/${encodeURIComponent(id)}`), fast ? 3000 : 5000);
     return sendJSON(res, 200, normYtStreams(d, id));
   } catch (e) {
     // stream extraction failed — recover the title via search so the UI can offer the same video from other sources
