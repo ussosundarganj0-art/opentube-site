@@ -814,10 +814,10 @@ async function apiYtStreams(id, res, fast) {
   const deadlineDiag = [];
   setTimeout(() => {
     sendJSON(res, 200, { source: 'yt', kind: 'video', id, unavailable: true, reason: 'slow extraction', tunnelTried: deadlineDiag, qualities: [], subtitles: [], reviews: [], related: [] });
-  }, fast ? 6000 : 15000);
+  }, fast ? 13000 : 25000);
   // 1) yt-dlp primary: direct streams + full quality ladder (360p–1080p hybrid)
   let dlp = null;
-  try { dlp = await withBudget(dlpJson(id), fast ? 5000 : 6000); } catch (_) {}
+  try { dlp = await withBudget(dlpJson(id), fast ? 12000 : 20000); } catch (_) {}
   if (dlp) {
     const payload = normDlpStreams(dlp, id);
     if (payload) {
