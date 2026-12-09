@@ -804,15 +804,19 @@ function warmHybrid(payload) {
   } catch (_) {}
 }
 
+function withBudget(p, ms) {
+  return Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('budget')), ms))]);
+}
+
 async function apiYtStreams(id, res, fast) {
   // Hard deadline: the chain must ALWAYS answer within the transports' patience
   // (serveo truncates ~5s, turbo aborts 15s). Slow upstreams must not hang the reply.
   setTimeout(() => {
     sendJSON(res, 200, { source: 'yt', kind: 'video', id, unavailable: true, reason: 'slow extraction', qualities: [], subtitles: [], reviews: [], related: [] });
-  }, fast ? 8000 : 10000);
+  }, fast ? 6000 : 10000);
   // 1) yt-dlp primary: direct streams + full quality ladder (360p–1080p hybrid)
   let dlp = null;
-  try { dlp = await dlpJson(id); } catch (_) {}
+  try { dlp = await withBudget(dlpJson(id), fast ? 5000 : 20000); } catch (_) {}
   if (dlp) {
     const payload = normDlpStreams(dlp, id);
     if (payload) {
@@ -852,7 +856,7 @@ async function apiYtStreams(id, res, fast) {
   }
   // 2) Piped fallback (proxied muxed streams)
   try {
-    const d = await pipedGet(`/streams/${encodeURIComponent(id)}`);
+    const d = await withBudget(pipedGet(`/streams/${encodeURIComponent(id)}`), fast ? 3000 : 15000);
     return sendJSON(res, 200, normYtStreams(d, id));
   } catch (e) {
     // stream extraction failed — recover the title via search so the UI can offer the same video from other sources
@@ -1422,7 +1426,7 @@ if (!process.env.RENDER) {
         .then((r) => { slot.fails = r.ok ? 0 : slot.fails + 1; })
         .catch(() => { slot.fails += 1; })
         .finally(() => {
-          if (slot.fails >= 3) {
+          if (slot.fails >= 7) {
             tmLog('slot', i, 'unhealthy - restarting');
             startTunnelSlot(i);
           }
