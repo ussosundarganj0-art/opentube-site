@@ -683,6 +683,7 @@ async function archiveGet(url) {
   });
 }
 function sendJSON(res, code, obj) {
+  if (res.writableEnded) return;
   const body = JSON.stringify(obj);
   res.writeHead(code, {
     'content-type': 'application/json; charset=utf-8',
@@ -803,27 +804,35 @@ function warmHybrid(payload) {
   } catch (_) {}
 }
 
-async function apiYtStreams(id, res) {
+async function apiYtStreams(id, res, fast) {
+  // Hard deadline: the chain must ALWAYS answer within the transports' patience
+  // (serveo truncates ~5s, turbo aborts 15s). Slow upstreams must not hang the reply.
+  setTimeout(() => {
+    sendJSON(res, 200, { source: 'yt', kind: 'video', id, unavailable: true, reason: 'slow extraction', qualities: [], subtitles: [], reviews: [], related: [] });
+  }, fast ? 8000 : 10000);
   // 1) yt-dlp primary: direct streams + full quality ladder (360p–1080p hybrid)
   let dlp = null;
   try { dlp = await dlpJson(id); } catch (_) {}
   if (dlp) {
     const payload = normDlpStreams(dlp, id);
     if (payload) {
-      try {
-        const s = await pipedGet('/search?q=' + encodeURIComponent((payload.title || id).slice(0, 80)) + '&filter=videos');
-        payload.related = (s.items || []).filter(x => x.type === 'stream' && ytVideoId(x.url) !== id).map(normYtItem).slice(0, 12);
-      } catch (_) {}
+      if (!fast) {
+        try {
+          const s = await pipedGet('/search?q=' + encodeURIComponent((payload.title || id).slice(0, 80)) + '&filter=videos');
+          payload.related = (s.items || []).filter(x => x.type === 'stream' && ytVideoId(x.url) !== id).map(normYtItem).slice(0, 12);
+        } catch (_) {}
+      }
       warmHybrid(payload);
       return sendJSON(res, 200, payload);
     }
   }
   // 1.5) Turbo fallback: the sandbox tunnel extracts with a clean IP and proxies the bytes
   const turboDiag = [];
-  try {
-    for (const t of await getTunnelUrls(true)) {
-      let r = null;
-      try { r = await fetch(t + '/api/yt/streams/' + encodeURIComponent(id), { signal: AbortSignal.timeout(15000) }).then((x) => x.json()); turboDiag.push(t.slice(8, 40) + ':ok' + ((r && r.qualities || []).length)); } catch (e) { turboDiag.push(t.slice(8, 40) + ':' + String(e.message || e).slice(0, 30)); continue; }
+  if (!fast) {
+    try {
+      for (const t of await getTunnelUrls(true)) {
+        let r = null;
+        try { r = await fetch(t + '/api/yt/streams/' + encodeURIComponent(id) + '?fast=1', { signal: AbortSignal.timeout(15000) }).then((x) => x.json()); turboDiag.push(t.slice(8, 40) + ':ok' + ((r && r.qualities || []).length)); } catch (e) { turboDiag.push(t.slice(8, 40) + ':' + String(e.message || e).slice(0, 30)); continue; }
       if (r && !r.unavailable && ((r.qualities || []).length || (r.streams || []).length)) {
         const rel = (u) => {
           if (u.startsWith('/api/yt/hybrid')) return u + (u.includes('?') ? '&' : '?') + 'via=1';
@@ -840,6 +849,7 @@ async function apiYtStreams(id, res) {
       }
     }
   } catch (_) {}
+  }
   // 2) Piped fallback (proxied muxed streams)
   try {
     const d = await pipedGet(`/streams/${encodeURIComponent(id)}`);
@@ -1479,7 +1489,7 @@ const server = http.createServer(async (req, res) => {
     if (p.startsWith('/api/meta/')) return await apiMeta(p.slice('/api/meta/'.length), res);
     if (p === '/api/yt/search') return await apiYtSearch(u.searchParams, res);
     if (p === '/api/yt/trending') return await apiYtTrending(u.searchParams, res);
-    if (p.startsWith('/api/yt/streams/')) return await apiYtStreams(p.slice('/api/yt/streams/'.length), res);
+    if (p.startsWith('/api/yt/streams/')) return await apiYtStreams(p.slice('/api/yt/streams/'.length), res, u.searchParams.get('fast') === '1');
     if (p === '/api/yt/debug') return await apiYtDebug(req, res, u.searchParams);
     if (p === '/api/yt/hybrid') return await ytHybrid(req, res, u.searchParams);
     if (p.startsWith('/api/yt/channel/')) return await apiYtChannel(p.slice('/api/yt/channel/'.length), res);
