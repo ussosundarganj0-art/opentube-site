@@ -3,6 +3,10 @@
  * Sources: YouTube catalog (via open Piped API instances), Dailymotion, Internet Archive.
  * Zero-dependency Node.js server: static files + API proxy + stream proxy (Range supported).
  */
+process.on('uncaughtException', (e) => {
+  try { require('fs').writeFileSync('/tmp/crash.log', String((e && e.stack) || e)); } catch (_) {}
+  process.exit(1);
+});
 const http = require('http');
 const fs = require('fs');
 // Survive stray promise rejections (network blips must never kill the server)
@@ -490,7 +494,8 @@ function normDlpStreams(d, id) {
 }
 
 /* ---------------- hybrid remux: video-only + audio -> single seekable mp4 ---------------- */
-const HB_DIR = '/tmp/othyb';
+// Keep temp remux files OFF /tmp (1GB tmpfs fills up and then node writes crash the app)
+const HB_DIR = require('path').join(require('os').homedir(), '.cache', 'othyb');
 try { fs.mkdirSync(HB_DIR, { recursive: true }); } catch (_) {}
 const hbJobs = new Map();
 
