@@ -379,8 +379,33 @@ if (process.env.KEEP_AWAKE !== '0') {
 const TUNNEL_BOOK_BASE = 'https://raw.githubusercontent.com/ussosundarganj0-art/opentube-site/main/tunnel.json';
 let tunnelCache = { at: 0, url: null };
 const TUNNEL_OK_HOST = (h) => h.endsWith('.trycloudflare.com') || h.endsWith('.lhr.life') || h.endsWith('.localhost.run') || h.endsWith('.serveousercontent.com') || h.endsWith('.serveo.net');
+let pushedTunnelUrls = [];
+async function apiTunnelsPost(req, res) {
+  let body = '';
+  req.on('data', (c) => { body += c; if (body.length > 4096) req.destroy(); });
+  req.on('end', () => {
+    try {
+      const j = JSON.parse(body || '{}');
+      if (j.token !== 'otbridge-2026') return sendJSON(res, 403, { ok: false });
+      const urls = [];
+      for (const cand of (Array.isArray(j.urls) ? j.urls : [])) {
+        try {
+          const host = new URL(String(cand || '')).host;
+          if (TUNNEL_OK_HOST(host)) { const u2 = String(cand).replace(/\/$/, ''); if (!urls.includes(u2)) urls.push(u2); }
+        } catch (_) {}
+      }
+      if (urls.length) { pushedTunnelUrls = urls.slice(0, 6); tunnelCache = { at: 0, urls: null }; }
+      sendJSON(res, 200, { ok: true, got: urls.length });
+    } catch (_) { sendJSON(res, 400, { ok: false }); }
+  });
+}
 async function getTunnelUrls(force) {
-  if (!force && tunnelCache.urls && Date.now() - tunnelCache.at < 30000) return tunnelCache.urls;
+  const withPushed = (list) => {
+    const out = [];
+    for (const u of [...pushedTunnelUrls, ...(list || [])]) if (u && !out.includes(u)) out.push(u);
+    return out;
+  };
+  if (!force && tunnelCache.urls && Date.now() - tunnelCache.at < 30000) return withPushed(tunnelCache.urls);
   const sources = [
     TUNNEL_BOOK_BASE + '?cb=' + Date.now(),
     'https://cdn.jsdelivr.net/gh/ussosundarganj0-art/opentube-site@main/tunnel.json',
@@ -398,10 +423,10 @@ async function getTunnelUrls(force) {
           if (TUNNEL_OK_HOST(host)) { const u2 = String(cand).replace(/\/$/, ''); if (!urls.includes(u2)) urls.push(u2); }
         } catch (_) {}
       }
-      if (urls.length) { tunnelCache = { at: Date.now(), urls }; return urls; }
+      if (urls.length) { const merged = withPushed(urls); tunnelCache = { at: Date.now(), urls: merged }; return merged; }
     } catch (_) {}
   }
-  return (tunnelCache && tunnelCache.urls) || [];
+  return withPushed((tunnelCache && tunnelCache.urls) || []);
 }
 async function getTunnelUrl(force) {
   const urls = await getTunnelUrls(force);
@@ -1412,6 +1437,14 @@ if (!process.env.RENDER) {
     if (!urls.length) return;
     const sig = urls.join(',');
     if (sig === tmState.published) return;
+    // Direct push to the Render instance (bypasses GitHub-read flakiness)
+    try {
+      await fetch('https://opentube-west.onrender.com/api/tunnels', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: 'otbridge-2026', urls }),
+        signal: AbortSignal.timeout(10000),
+      });
+    } catch (_) {}
     try {
       const api = 'https://api.github.com/repos/ussosundarganj0-art/opentube-site/contents/tunnel.json';
       let sha = '';
@@ -1492,6 +1525,7 @@ const server = http.createServer(async (req, res) => {
       return sendJSON(res, 200, { ok: true });
     }
     /* cloud data */
+    if (p === '/api/tunnels' && req.method === 'POST') return await apiTunnelsPost(req, res);
     if (p === '/api/db/state') return await apiDbState(req, res);
     if (p === '/api/db/like' && req.method === 'POST') return await apiDbToggle(req, res, 'ot_likes');
     if (p === '/api/db/watchlater' && req.method === 'POST') return await apiDbToggle(req, res, 'ot_watch_later');
