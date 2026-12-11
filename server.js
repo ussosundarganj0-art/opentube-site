@@ -5,6 +5,10 @@
  */
 const http = require('http');
 const fs = require('fs');
+// Survive stray promise rejections (network blips must never kill the server)
+process.on('unhandledRejection', (e) => {
+  try { console.error('unhandledRejection (survived):', String((e && e.message) || e).slice(0, 140)); } catch (_) {}
+});
 const path = require('path');
 const { Readable } = require('stream');
 
