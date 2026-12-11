@@ -1,0 +1,17 @@
+name: keep-awake
+on:
+  schedule:
+    - cron: "*/9 * * * *"
+  workflow_dispatch:
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: wake render
+        run: |
+          for i in 1 2 3; do
+            code=$(curl -s --max-time 120 -o /dev/null -w "%{http_code}" https://opentube-west.onrender.com/api/config || echo 000)
+            echo "ping $i: $code"
+            [ "$code" = "200" ] && break
+            sleep 20
+          done
